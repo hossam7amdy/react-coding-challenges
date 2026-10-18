@@ -39,8 +39,9 @@ paths, field arrays, per-field subscriptions and type-safe paths.
 - **Validation modes.** `onSubmit`, `onBlur`, `onChange`, and "blur first,
   then on every change once the field is invalid".
   _Done when_ no error appears after the first keystroke of an email.
-- **Form-level and schema validation.** Accept `validate(values)` or a
-  Zod/Yup adapter.
+- **Schema validation.** Accept per-field validators or a
+  [Standard Schema](https://standardschema.dev) (Zod, Yup, Valibot) through
+  the same option.
   _Done when_ the same form works with either.
 - **Cross-field rules.** Confirm password; end date after start date.
   _Done when_ editing the password revalidates the confirmation.

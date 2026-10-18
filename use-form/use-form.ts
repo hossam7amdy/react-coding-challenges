@@ -3,8 +3,8 @@ import {
   useMemo,
   useState,
   useReducer,
-  useLayoutEffect,
   useCallback,
+  useLayoutEffect,
   type FocusEvent,
   type ChangeEvent,
   type SubmitEvent,
@@ -15,8 +15,52 @@ export type FieldElement =
   | HTMLSelectElement
   | HTMLTextAreaElement;
 
+/**
+ * The Standard Schema v1 interface (https://standardschema.dev), copied as the
+ * spec suggests. Zod, Valibot, ArkType and Yup schemas all implement it.
+ */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown,
+    ) =>
+      | StandardSchemaV1Result<Output>
+      | Promise<StandardSchemaV1Result<Output>>;
+    readonly types?: { readonly input: Input; readonly output: Output };
+  };
+}
+
+export type StandardSchemaV1Result<Output> =
+  | { readonly value: Output; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardSchemaV1Issue> };
+
+export interface StandardSchemaV1Issue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
+}
+
+/** Every message a field fails with. Empty or missing means valid. */
+export type FormErrors<T> = { [key in keyof T]?: string[] };
+
+/** One function per field; each gets the whole form for cross-field rules. */
+export type FieldValidators<T> = {
+  [key in keyof T]?: (value: T[key], values: T) => string[];
+};
+
+export type ValidationMode =
+  | "onSubmit"
+  | "onBlur"
+  | "onChange"
+  /** Blur first, then on every change while the field shows an error. */
+  | "onBlurThenChange";
+
 export interface UseFormOptions<T> {
   initialValues: T;
+  validator?: StandardSchemaV1 | FieldValidators<T>;
+  /** Defaults to "onSubmit". */
+  mode?: ValidationMode;
 }
 
 /** Checkboxes and radios need more than a name to be wired up. */
@@ -42,6 +86,11 @@ interface FormState<T> {
 export interface UseFormReturn<T> extends FormState<T> {
   isDirty: boolean;
   dirty: { [key in keyof T]: boolean };
+  errors: FormErrors<T>;
+  /** Messages that belong to the whole form, not one field. */
+  formErrors: string[];
+  /** Shows errors from outside the form, such as an API response. */
+  setErrors: (errors: { fields?: FormErrors<T>; form?: string[] }) => void;
   handleChange: (event: ChangeEvent<FieldElement>) => void;
   handleBlur: (event: FocusEvent<FieldElement>) => void;
   register: (name: keyof T & string, options?: RegisterOptions) => FieldProps;
@@ -329,6 +378,10 @@ export function useForm<T extends Record<string, unknown>>(
     ...state,
     dirty,
     isDirty,
+    // Level 3 placeholders: validation does nothing yet.
+    errors: {},
+    formErrors: [],
+    setErrors: () => {},
     register,
     handleBlur,
     handleSubmit,

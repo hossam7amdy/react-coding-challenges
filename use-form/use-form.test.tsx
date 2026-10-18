@@ -18,8 +18,15 @@ import {
   vi,
   type MockInstance,
 } from "vitest";
+import { z } from "zod";
 
-import { useForm as useFormUnderTest, type UseFormReturn } from "./use-form";
+import {
+  useForm as useFormUnderTest,
+  type FieldValidators,
+  type StandardSchemaV1,
+  type UseFormOptions,
+  type UseFormReturn,
+} from "./use-form";
 
 configure({ reactStrictMode: true });
 
@@ -52,18 +59,20 @@ afterEach(({ task }) => {
 
 /**
  * Renders `fields` against a real `useForm` and exposes its latest return
- * value, like `renderHook` but with inputs to type into.
+ * value, like `renderHook` but with inputs to type into. `options` are the
+ * rest of `useForm`'s options and stay the same across rerenders.
  */
 function renderForm<T extends Record<string, unknown>>(
   initialValues: T,
   fields: (form: UseFormReturn<T>) => ReactNode,
+  options: Omit<UseFormOptions<NoInfer<T>>, "initialValues"> = {},
 ) {
   const result = { current: undefined as unknown as UseFormReturn<T> };
   // What each committed render returned, oldest first.
   const commits: UseFormReturn<T>[] = [];
 
   function Form({ initialValues }: { initialValues: T }) {
-    const form = useForm({ initialValues });
+    const form = useForm({ ...options, initialValues });
     useEffect(() => {
       result.current = form;
       commits.push(form);
@@ -1148,3 +1157,561 @@ describe("late initial values", () => {
     expect(result.current.values).toBe(values);
   });
 });
+
+/**
+ * Each field's messages, leaving out fields that have none. Whether a valid
+ * field is missing or `[]` is up to you.
+ */
+const shown = (errors: Partial<Record<string, string[]>>) =>
+  Object.fromEntries(
+    Object.entries(errors).filter(([, messages]) => messages?.length),
+  );
+
+const signUpButton = () => screen.getByRole("button", { name: "Sign up" });
+
+type Account = { email: string; password: string; confirm: string };
+
+const blankAccount: Account = { email: "", password: "", confirm: "" };
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const badEmail = "Enter a valid email";
+const tooShort = "Use at least 8 characters";
+const noDigit = "Include a digit";
+const mismatch = "Passwords don't match";
+
+type Trip = { start: string; end: string };
+
+const endTooEarly = "End must be after the start";
+
+/**
+ * The same rules written both ways `validator` accepts. Every validation test
+ * runs against each, so the same form has to work with either.
+ */
+const validatorKinds = [
+  {
+    kind: "field validators",
+    account: {
+      email: (email) => (EMAIL.test(email) ? [] : [badEmail]),
+      password: (password) => [
+        ...(password.length < 8 ? [tooShort] : []),
+        ...(/\d/.test(password) ? [] : [noDigit]),
+      ],
+      confirm: (confirm, { password }) =>
+        confirm === password ? [] : [mismatch],
+    } satisfies FieldValidators<Account>,
+    trip: {
+      end: (end, { start }) =>
+        start && end && end <= start ? [endTooEarly] : [],
+    } satisfies FieldValidators<Trip>,
+  },
+  {
+    kind: "a Zod schema",
+    account: z
+      .object({
+        email: z.string().regex(EMAIL, badEmail),
+        password: z.string().min(8, tooShort).regex(/\d/, noDigit),
+        confirm: z.string(),
+      })
+      .refine(({ password, confirm }) => password === confirm, {
+        message: mismatch,
+        path: ["confirm"],
+      }),
+    trip: z
+      .object({ start: z.string(), end: z.string() })
+      .refine(({ start, end }) => !start || !end || end > start, {
+        message: endTooEarly,
+        path: ["end"],
+      }),
+  },
+];
+
+/** A sign-up form laid out in the same order as its values. */
+const accountForm =
+  (onSubmit: (values: Account) => void = () => {}) =>
+  ({ register, handleSubmit }: UseFormReturn<Account>) => (
+    <form aria-label="Sign up" onSubmit={handleSubmit(onSubmit)}>
+      <input aria-label="Email" {...register("email")} />
+      <input aria-label="Password" {...register("password")} />
+      <input aria-label="Confirm" {...register("confirm")} />
+      <button type="submit">Sign up</button>
+    </form>
+  );
+
+describe.each(validatorKinds)("field validators with $kind", ({ account }) => {
+  it("lists every rule a field fails and drops each one once it passes", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+      mode: "onChange",
+    });
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.type(textbox("Password"), "abc");
+    expect(shown(result.current.errors)).toEqual({
+      password: [tooShort, noDigit],
+    });
+
+    await user.type(textbox("Password"), "1");
+    expect(shown(result.current.errors)).toEqual({ password: [tooShort] });
+
+    await user.type(textbox("Password"), "2345");
+    expect(shown(result.current.errors)).toEqual({});
+  });
+
+  it("updates errors in the same render as the values", async () => {
+    const { user, commits } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+      mode: "onChange",
+    });
+
+    await user.type(textbox("Email"), "ada@example.com");
+
+    expect(commits.length).toBeGreaterThan(2);
+    for (const { values, errors } of commits) {
+      const valid = values.email === "" || EMAIL.test(values.email);
+      expect(shown(errors)).toEqual(valid ? {} : { email: [badEmail] });
+    }
+  });
+});
+
+describe.each(validatorKinds)("validation modes with $kind", ({ account }) => {
+  it("waits for submit by default", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+    });
+
+    await user.type(textbox("Email"), "ada");
+    await user.click(document.body);
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.click(signUpButton());
+    expect(shown(result.current.errors)).toEqual({
+      email: [badEmail],
+      password: [tooShort, noDigit],
+    });
+  });
+
+  it("re-checks every field on each change after a failed submit, until reset", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+    });
+    await user.click(signUpButton());
+
+    await user.type(textbox("Email"), "ada@example.com");
+    expect(shown(result.current.errors)).toEqual({
+      password: [tooShort, noDigit],
+    });
+
+    // Confirm was fine at submit, and a new mistake there shows right away.
+    await user.type(textbox("Confirm"), "x");
+    expect(shown(result.current.errors)).toEqual({
+      password: [tooShort, noDigit],
+      confirm: [mismatch],
+    });
+
+    act(() => result.current.reset());
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.type(textbox("Email"), "ada");
+    expect(shown(result.current.errors)).toEqual({});
+  });
+
+  it("onBlur shows an error once the field is left and keeps it until it's left again", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+      mode: "onBlur",
+    });
+
+    await user.type(textbox("Email"), "ada");
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.click(document.body);
+    // Password is wrong too, but the user hasn't been there yet.
+    expect(shown(result.current.errors)).toEqual({ email: [badEmail] });
+
+    await user.type(textbox("Email"), "@example.com");
+    expect(shown(result.current.errors)).toEqual({ email: [badEmail] });
+
+    await user.click(document.body);
+    expect(shown(result.current.errors)).toEqual({});
+  });
+
+  it("onChange shows an error on the first keystroke", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+      mode: "onChange",
+    });
+
+    await user.type(textbox("Email"), "a");
+    expect(shown(result.current.errors)).toEqual({ email: [badEmail] });
+
+    await user.type(textbox("Email"), "da@example.com");
+    expect(shown(result.current.errors)).toEqual({});
+  });
+
+  it("onBlurThenChange waits for blur, then clears the error as soon as it's fixed", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+      mode: "onBlurThenChange",
+    });
+
+    await user.type(textbox("Email"), "a");
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.type(textbox("Email"), "da");
+    await user.click(document.body);
+    expect(shown(result.current.errors)).toEqual({ email: [badEmail] });
+
+    await user.type(textbox("Email"), "@example.com");
+    expect(shown(result.current.errors)).toEqual({});
+  });
+
+  it("onBlurThenChange doesn't flag a valid field again until it's left", async () => {
+    const { result, user } = renderForm(blankAccount, accountForm(), {
+      validator: account,
+      mode: "onBlurThenChange",
+    });
+
+    await user.type(textbox("Email"), "ada@example.com");
+    await user.click(document.body);
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.type(textbox("Email"), " ");
+    expect(shown(result.current.errors)).toEqual({});
+
+    await user.click(document.body);
+    expect(shown(result.current.errors)).toEqual({ email: [badEmail] });
+  });
+});
+
+describe("schema validation", () => {
+  it("shows an issue with no path as a form error and blocks submit", async () => {
+    const schema = z
+      .object({ first: z.string(), last: z.string() })
+      .refine(({ first, last }) => Boolean(first || last), {
+        message: "Enter at least one name",
+      });
+    const onSubmit = vi.fn<(values: Name) => void>();
+    const { result } = renderForm({ first: "", last: "" }, nameFields, {
+      validator: schema,
+    });
+
+    await act(() => result.current.handleSubmit(onSubmit)());
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(result.current.formErrors).toEqual(["Enter at least one name"]);
+    expect(shown(result.current.errors)).toEqual({});
+  });
+
+  it("reads issue paths written as { key } segments", async () => {
+    // Valibot, among others, describes each step of a path as an object.
+    const schema: StandardSchemaV1 = {
+      "~standard": {
+        version: 1,
+        vendor: "hand-rolled",
+        validate: (value) =>
+          (value as { email: string }).email
+            ? { value }
+            : { issues: [{ message: "Required", path: [{ key: "email" }] }] },
+      },
+    };
+    const onSubmit = vi.fn<(values: { email: string }) => void>();
+    const { result } = renderHook(() =>
+      useForm({ initialValues: { email: "" }, validator: schema }),
+    );
+
+    await act(() => result.current.handleSubmit(onSubmit)());
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(shown(result.current.errors)).toEqual({ email: ["Required"] });
+  });
+});
+
+describe.each(validatorKinds)(
+  "cross-field rules with $kind",
+  ({ account, trip }) => {
+    it("re-checks the confirmation when the password changes", async () => {
+      const { result, user } = renderForm(blankAccount, accountForm(), {
+        validator: account,
+        mode: "onChange",
+      });
+
+      await user.type(textbox("Password"), "secret12");
+      await user.type(textbox("Confirm"), "secret12");
+      expect(shown(result.current.errors)).toEqual({});
+
+      await user.type(textbox("Password"), "3");
+      expect(shown(result.current.errors)).toEqual({ confirm: [mismatch] });
+
+      await user.type(textbox("Confirm"), "3");
+      expect(shown(result.current.errors)).toEqual({});
+    });
+
+    it("leaves a confirmation the user hasn't reached alone", async () => {
+      const { result, user } = renderForm(blankAccount, accountForm(), {
+        validator: account,
+        mode: "onChange",
+      });
+
+      await user.type(textbox("Password"), "secret1");
+      expect(shown(result.current.errors)).toEqual({ password: [tooShort] });
+
+      // Confirm is still empty, so it doesn't match, but nobody typed there.
+      await user.type(textbox("Password"), "2");
+      expect(shown(result.current.errors)).toEqual({});
+    });
+
+    it("re-checks the confirmation once the password is left, in onBlur mode", async () => {
+      const { result, user } = renderForm(blankAccount, accountForm(), {
+        validator: account,
+        mode: "onBlur",
+      });
+
+      await user.type(textbox("Password"), "secret12");
+      await user.type(textbox("Confirm"), "secret12");
+      await user.click(document.body);
+      expect(shown(result.current.errors)).toEqual({});
+
+      await user.type(textbox("Password"), "3");
+      expect(shown(result.current.errors)).toEqual({});
+
+      await user.click(document.body);
+      expect(shown(result.current.errors)).toEqual({ confirm: [mismatch] });
+    });
+
+    it("flags the end date when the start moves past it, and clears it when the start moves back", async () => {
+      const { result, user } = renderForm<Trip>(
+        { start: "2026-10-01", end: "2026-10-05" },
+        ({ register }) => (
+          <>
+            <input type="date" aria-label="Start" {...register("start")} />
+            <input type="date" aria-label="End" {...register("end")} />
+          </>
+        ),
+        { validator: trip, mode: "onChange" },
+      );
+      const start = screen.getByLabelText<HTMLInputElement>("Start");
+      const end = screen.getByLabelText<HTMLInputElement>("End");
+
+      await user.clear(end);
+      await user.type(end, "2026-10-03");
+      expect(shown(result.current.errors)).toEqual({});
+
+      await user.clear(start);
+      await user.type(start, "2026-10-04");
+      expect(shown(result.current.errors)).toEqual({ end: [endTooEarly] });
+
+      await user.clear(start);
+      await user.type(start, "2026-10-02");
+      expect(shown(result.current.errors)).toEqual({});
+    });
+  },
+);
+
+describe.each(validatorKinds)("invalid submit with $kind", ({ account }) => {
+  /** Password sits above Email on screen but after it in the values. */
+  const passwordFirst =
+    (onSubmit: (values: Account) => void) =>
+    ({ register, handleSubmit }: UseFormReturn<Account>) => (
+      <form aria-label="Sign up" onSubmit={handleSubmit(onSubmit)}>
+        <input aria-label="Password" {...register("password")} />
+        <input aria-label="Email" {...register("email")} />
+        <input aria-label="Confirm" {...register("confirm")} />
+        <button type="submit">Sign up</button>
+      </form>
+    );
+
+  it("blocks the submit, touches every field and focuses the first invalid one on screen", async () => {
+    const onSubmit = vi.fn<(values: Account) => void>();
+    const { result, user } = renderForm(blankAccount, passwordFirst(onSubmit), {
+      validator: account,
+    });
+
+    // A keyboard user submits by pressing Enter in a field.
+    await user.type(textbox("Confirm"), "{Enter}");
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(result.current.submitCount).toBe(1);
+    expect(result.current.isSubmitting).toBe(false);
+    expect(flagged(result.current.touched)).toEqual([
+      "confirm",
+      "email",
+      "password",
+    ]);
+    expect(shown(result.current.errors)).toEqual({
+      email: [badEmail],
+      password: [tooShort, noDigit],
+    });
+    expect(document.activeElement).toBe(textbox("Password"));
+  });
+
+  it("submits once the errors are fixed", async () => {
+    const onSubmit = vi.fn<(values: Account) => void>();
+    const { user } = renderForm(blankAccount, passwordFirst(onSubmit), {
+      validator: account,
+    });
+
+    await user.type(textbox("Confirm"), "{Enter}");
+    await user.type(textbox("Password"), "secret12");
+    await user.type(textbox("Email"), "ada@example.com");
+    await user.type(textbox("Confirm"), "secret12{Enter}");
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith({
+      email: "ada@example.com",
+      password: "secret12",
+      confirm: "secret12",
+    });
+  });
+});
+
+describe("server errors", () => {
+  type Handle = { email: string; username: string };
+
+  const taken: Handle = { email: "ada@example.com", username: "ada" };
+
+  // What an API might answer with a 422.
+  const conflict = {
+    message: "Couldn't create the account",
+    errors: {
+      email: "Email already taken",
+      username: "Username already taken",
+    },
+  };
+
+  const handleFields = ({ register }: UseFormReturn<Handle>) => (
+    <>
+      <input aria-label="Email" {...register("email")} />
+      <input aria-label="Username" {...register("username")} />
+    </>
+  );
+
+  /** Submits the form to a server that answers with `conflict`. */
+  async function submitAndConflict(result: { current: UseFormReturn<Handle> }) {
+    await act(() =>
+      result.current.handleSubmit(async () => {
+        const body = await Promise.resolve(conflict);
+        result.current.setErrors({
+          fields: {
+            email: [body.errors.email],
+            username: [body.errors.username],
+          },
+          form: [body.message],
+        });
+      })(),
+    );
+  }
+
+  it("shows an error response on its fields and on the form", async () => {
+    const { result } = renderForm(taken, handleFields);
+
+    await submitAndConflict(result);
+
+    expect(shown(result.current.errors)).toEqual({
+      email: [conflict.errors.email],
+      username: [conflict.errors.username],
+    });
+    expect(result.current.formErrors).toEqual([conflict.message]);
+  });
+
+  it("clears a field's server error once that field changes, and keeps the rest", async () => {
+    const { result, user } = renderForm(taken, handleFields);
+    await submitAndConflict(result);
+
+    await user.type(textbox("Username"), "_");
+    expect(shown(result.current.errors)).toEqual({
+      email: [conflict.errors.email],
+    });
+
+    act(() => result.current.setFieldValue("email", "grace@example.com"));
+    expect(shown(result.current.errors)).toEqual({});
+    expect(result.current.formErrors).toEqual([conflict.message]);
+  });
+
+  it("hands the field back to its own validator once it changes", async () => {
+    const { result, user } = renderForm(taken, handleFields, {
+      validator: {
+        email: (email) => (EMAIL.test(email) ? [] : [badEmail]),
+      },
+    });
+    await submitAndConflict(result);
+
+    await user.clear(textbox("Email"));
+
+    expect(shown(result.current.errors)).toEqual({
+      email: [badEmail],
+      username: [conflict.errors.username],
+    });
+  });
+
+  it("clears server errors when the form is submitted again, without blocking it", async () => {
+    const { result } = renderForm(taken, handleFields);
+    await submitAndConflict(result);
+    expect(result.current.formErrors).toEqual([conflict.message]);
+
+    const onSubmit = vi.fn<(values: Handle) => void>();
+    await act(() => result.current.handleSubmit(onSubmit)());
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(shown(result.current.errors)).toEqual({});
+    expect(result.current.formErrors).toEqual([]);
+  });
+
+  it("reset clears server errors", async () => {
+    const { result } = renderForm(taken, handleFields);
+    await submitAndConflict(result);
+    expect(result.current.formErrors).toEqual([conflict.message]);
+
+    act(() => result.current.reset());
+
+    expect(shown(result.current.errors)).toEqual({});
+    expect(result.current.formErrors).toEqual([]);
+  });
+});
+
+describe.each(validatorKinds)(
+  "programmatic changes with $kind",
+  ({ account }) => {
+    it("doesn't show errors for a field only code has changed", async () => {
+      const { result, user } = renderForm(blankAccount, accountForm(), {
+        validator: account,
+        mode: "onChange",
+      });
+
+      await user.type(textbox("Password"), "abc");
+      act(() => result.current.setFieldValue("email", "ada"));
+
+      expect(shown(result.current.errors)).toEqual({
+        password: [tooShort, noDigit],
+      });
+    });
+
+    it("clears an error once code fixes the field", async () => {
+      const { result, user } = renderForm(blankAccount, accountForm(), {
+        validator: account,
+      });
+      await user.click(signUpButton());
+
+      act(() => result.current.setFieldValue("email", "ada@example.com"));
+
+      expect(shown(result.current.errors)).toEqual({
+        password: [tooShort, noDigit],
+      });
+    });
+
+    it("clears an error once a refetch fills the field", async () => {
+      const { result, user, rerender } = renderForm(
+        blankAccount,
+        accountForm(),
+        { validator: account },
+      );
+      await user.click(signUpButton());
+
+      rerender({ ...blankAccount, email: "ada@example.com" });
+
+      expect(result.current.values.email).toBe("ada@example.com");
+      expect(shown(result.current.errors)).toEqual({
+        password: [tooShort, noDigit],
+      });
+    });
+  },
+);
