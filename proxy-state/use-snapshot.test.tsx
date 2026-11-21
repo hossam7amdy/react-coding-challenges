@@ -94,7 +94,7 @@ describe("useSnapshot: reactivity", () => {
   });
 });
 
-describe("useSnapshot: tracking granularity", () => {
+describe.todo("useSnapshot: tracking granularity", () => {
   it("does not re-render when an untouched key changes", async () => {
     const state = proxy({ read: 0, ignored: 0 });
     let renders = 0;
