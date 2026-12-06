@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -b",
     "lint": "oxlint",
     "fmt": "oxfmt"
   },
@@ -21,6 +21,7 @@
     "jsdom": "^30.0.1",
     "oxfmt": "^0.71.0",
     "oxlint": "^1.79.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "~6.0.2",
     "vitest": "^4.1.11"
   },

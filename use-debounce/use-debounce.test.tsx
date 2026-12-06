@@ -6,7 +6,7 @@ import {
   fireEvent,
   renderHook,
 } from "@testing-library/react";
-import { createElement, useState, type ChangeEvent } from "react";
+import { useState } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 
 import { useDebounce } from "./use-debounce";
@@ -322,21 +322,20 @@ describe("useDebounce: in a real component", () => {
     const [term, setTerm] = useState("");
     const query = useDebounce(term, delay);
 
-    return createElement(
-      "div",
-      null,
-      createElement("input", {
-        "data-testid": "input",
-        value: term,
-        onChange: (event: ChangeEvent<HTMLInputElement>) =>
-          setTerm(event.target.value),
-      }),
-      createElement("output", { "data-testid": "query" }, query),
+    return (
+      <div>
+        <input
+          data-testid="input"
+          value={term}
+          onChange={(event) => setTerm(event.target.value)}
+        />
+        <output data-testid="query">{query}</output>
+      </div>
     );
   }
 
   it("holds the query until typing pauses", () => {
-    render(createElement(SearchBox, { delay: 300 }));
+    render(<SearchBox delay={300} />);
     const input = screen.getByTestId("input") as HTMLInputElement;
 
     for (const term of ["r", "re", "rea", "reac", "react"]) {
