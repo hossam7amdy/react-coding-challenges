@@ -1,54 +1,89 @@
 # Proxy State
 
-Build a tiny Valtio: a mutable proxy store plus a React hook that re-renders only
-the components that read the keys that changed.
+**Hard** · Proxy, Pub/Sub, Hooks
 
-Tests are already written. Your job is to make them pass.
-
-## What to build
-
-### `proxy.ts`
+Build a tiny [Valtio](https://github.com/pmndrs/valtio): write to a mutable
+proxy, read frozen snapshots, and re-render a component only when a key it read
+has changed.
 
 ```ts
-proxy<T extends object>(initial: T): T
-snapshot<T extends object>(p: T): Snapshot<T>
-subscribe(p: object, cb: () => void): () => void
+// proxy.ts
+function proxy<T extends object>(initial: T): T;
+function snapshot<T extends object>(p: T): Snapshot<T>;
+function subscribe(p: object, callback: () => void): () => void;
+
+// use-snapshot.ts
+function useSnapshot<T extends object>(p: T): Snapshot<T>;
 ```
 
-- `proxy` wraps a copy of `initial`. Reads and writes behave like a plain object:
-  spread, `in`, `Object.keys`, `delete`, methods with `this` bound to the proxy.
-- `snapshot` returns a frozen plain copy. Same object identity while nothing
-  changed; a new one after a real write. An `Object.is`-equal write is not a change.
-  An explicit `undefined` is not the same as a deleted key.
-- `subscribe` notifies asynchronously, after the mutation. Synchronous mutations
-  in one tick collapse into one notification. Returns an idempotent unsubscribe.
+Solve it in three parts, in order:
 
-### `use-snapshot.tsx`
+| Part | Goal                                            | Tests                   |
+| :--: | ----------------------------------------------- | ----------------------- |
+|  1   | `proxy`, `snapshot`, `subscribe`                | `proxy.test.ts`         |
+|  2   | `useSnapshot` re-renders when the state changes | `use-snapshot.test.tsx` |
+|  3   | `useSnapshot` re-renders only for keys it read  | `use-snapshot.test.tsx` |
 
-```ts
-useSnapshot<T extends object>(p: T): Snapshot<T>
+Part 3's tests are off. Change `describe.todo` to `describe` to turn them on.
+
+## Example
+
+```tsx
+const state = proxy({ count: 0, text: "hi" });
+
+const snap = snapshot(state); // { count: 0, text: "hi" }, frozen
+snapshot(state) === snap; // true: nothing changed
+state.count = 1;
+snapshot(state) === snap; // false
+snap.count; // 0: old snapshots never change
+
+function Counter() {
+  const snap = useSnapshot(state);
+  return <button onClick={() => (state.count += 1)}>{snap.count}</button>;
+}
+// state.count = 2   → Counter re-renders
+// state.text = "x"  → Counter doesn't: it never read `text` (Part 3)
 ```
 
-Returns a snapshot and subscribes the component to the proxy. The hard part is
-granularity: a component re-renders only when a key it actually read during its
-last render changes.
+## Notes
 
-- Untouched key changes → no re-render.
-- A key read while still `undefined` is tracked.
-- Key enumeration tracks the key set, not the values.
-- Tracking resets every render, so a conditionally read key stops counting when
-  it stops being read.
-- A re-render from unrelated local state must not widen or lose tracking.
-- Two components, two proxies, mount/unmount all stay independent and consistent.
+- A change is adding a key (even as `undefined`), setting a value that isn't
+  `Object.is`-equal, or deleting a key that exists. Nothing else counts.
+- `subscribe` calls back asynchronously, once per tick, no matter how many
+  writes happened.
+- `useSnapshot` must not miss a write made between render and subscribe.
+- In Part 3, tracking resets every render. `Object.keys(snap)` tracks the set of
+  keys, not their values.
+- Only top-level keys are reactive. `Proxy` and React only: no state libraries.
 
-## Rules
+## Run
 
-- Don't edit the tests.
-- No `valtio` or other state libraries. Standard `Proxy` and React only.
-- `pnpm typecheck` and `pnpm lint` should stay clean.
+```sh
+pnpm test proxy-state
+```
 
-## Suggested order
+**Follow-up:** make nested objects reactive too.
 
-1. `proxy.test.ts` — reads/writes, snapshot immutability, version cache, subscribe.
-2. `use-snapshot.test.tsx` — reactivity and lifecycle.
-3. `use-snapshot.test.tsx` — tracking granularity.
+<details>
+<summary>Hint: Part 1</summary>
+
+Keep each proxy's subscribers and cached snapshot in `WeakMap`s keyed by the
+proxy. Batch with `queueMicrotask` and a "scheduled" flag.
+
+</details>
+
+<details>
+<summary>Hint: Part 2</summary>
+
+`useSyncExternalStore` handles the render/subscribe gap for you, as long as
+`getSnapshot` returns the same object until something changes.
+
+</details>
+
+<details>
+<summary>Hint: Part 3</summary>
+
+Hand the component a second `Proxy` around the snapshot whose `get`, `has` and
+`ownKeys` traps record what was read. On notify, compare only those keys.
+
+</details>

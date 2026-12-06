@@ -1,5 +1,5 @@
 {
-  "cSpell.words": ["Valtio"],
+  "cSpell.words": ["microtask", "Valtio"],
   "editor.codeActionsOnSave": {
     "source.fixAll.oxc": "always"
   }
