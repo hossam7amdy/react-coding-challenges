@@ -129,6 +129,27 @@ describe("snapshot: version cache", () => {
     expect(deleted).not.toBe(withUndefined);
     expect("a" in deleted).toBe(false);
   });
+
+  it("adds a new key even when its value is undefined", () => {
+    const state = proxy<{ a: number; b?: number }>({ a: 1 });
+    const first = snapshot(state);
+
+    state.b = undefined;
+
+    expect("b" in state).toBe(true);
+    const second = snapshot(state);
+    expect(second).not.toBe(first);
+    expect("b" in second).toBe(true);
+  });
+
+  it("does not bump the version when deleting a key that does not exist", () => {
+    const state = proxy<{ a: number; b?: number }>({ a: 1 });
+    const first = snapshot(state);
+
+    delete state.b;
+
+    expect(snapshot(state)).toBe(first);
+  });
 });
 
 describe("subscribe", () => {
@@ -164,6 +185,16 @@ describe("subscribe", () => {
     subscribe(state, spy);
 
     state.count = 0;
+    await tick();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("does not notify when deleting a key that does not exist", async () => {
+    const state = proxy<{ count: number; missing?: number }>({ count: 0 });
+    const spy = vi.fn();
+    subscribe(state, spy);
+
+    delete state.missing;
     await tick();
     expect(spy).not.toHaveBeenCalled();
   });

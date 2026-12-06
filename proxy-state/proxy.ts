@@ -30,8 +30,11 @@ function notify(p: object) {
 export function proxy<T extends object>(initial: T): T {
   const handler: ProxyHandler<T> = {
     set(target, property, newValue) {
-      const oldValue = Reflect.get(target, property);
-      if (Object.is(oldValue, newValue)) {
+      // A missing key is not "equal" to undefined: adding it is a real write.
+      if (
+        Object.hasOwn(target, property) &&
+        Object.is(Reflect.get(target, property), newValue)
+      ) {
         return true;
       }
 
@@ -40,6 +43,10 @@ export function proxy<T extends object>(initial: T): T {
       return Reflect.set(target, property, newValue);
     },
     deleteProperty(target, property) {
+      if (!Object.hasOwn(target, property)) {
+        return true;
+      }
+
       notify(proxiedValue);
       snapshotCache.delete(proxiedValue);
       return Reflect.deleteProperty(target, property);
