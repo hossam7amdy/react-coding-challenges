@@ -8,12 +8,10 @@ A solution is done when the tests pass and typecheck and lint are clean.
 
 ## Challenges
 
-|  #  | Challenge                             | Difficulty | Topics                |   Status    |
-| :-: | ------------------------------------- | :--------: | --------------------- | :---------: |
-|  1  | [useDebounce](use-debounce/README.md) |    Easy    | Hooks, Timers         |   Solved    |
-|  2  | [Proxy State](proxy-state/README.md)  |    Hard    | Proxy, Pub/Sub, Hooks | Part 3 of 3 |
-
-**Status:** Solved · Part N of M (working on part N) · Not started
+|  #  | Challenge                             | Difficulty | Topics                |
+| :-: | ------------------------------------- | :--------: | --------------------- |
+|  1  | [useDebounce](use-debounce/README.md) |    Easy    | Hooks, Timers         |
+|  2  | [Proxy State](proxy-state/README.md)  |    Hard    | Proxy, Pub/Sub, Hooks |
 
 ## Getting started
 
