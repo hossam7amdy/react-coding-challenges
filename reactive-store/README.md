@@ -18,30 +18,32 @@ interface ReadableStore<T> {
 }
 
 interface Store<T> extends ReadableStore<T> {
-  setState(next: Updater<T>): void;
+  setState(updater: Updater<T>): void;
 }
 
 function createStore<T>(initial: T): Store<T>;
 
 // react.ts
-type UseStoreOptions<S> = { isEqual?: (a: S, b: S) => boolean };
+type Selector<T, S> = (state: T) => S;
+type EqualityFn<T> = (a: T, b: T) => boolean;
+type UseStoreOptions<S> = { isEqual?: EqualityFn<S> };
 
 function useStore<T>(store: ReadableStore<T>, options?: UseStoreOptions<T>): T;
 function useStore<T, S>(
   store: ReadableStore<T>,
-  selector: (state: T) => S,
+  selector: Selector<T, S>,
   options?: UseStoreOptions<S>,
 ): S;
 
 type SubscribeProps<T, S> = {
-  selector: (state: T) => S;
-  isEqual?: (a: S, b: S) => boolean;
+  selector: Selector<T, S>;
+  isEqual?: EqualityFn<S>;
   children: (slice: S) => ReactNode;
 };
 
-type ReactStore<T> = Store<T> & {
+interface ReactStore<T> extends Store<T> {
   Subscribe: <S>(props: SubscribeProps<T, S>) => ReactNode;
-};
+}
 
 function createReactStore<T>(initial: T): ReactStore<T>;
 ```
@@ -119,8 +121,10 @@ recomputes from another store and works with `useStore` as-is.
 <details>
 <summary>Hint: Part 1</summary>
 
-Keep listeners in a `Set`; deleting from a `Set` while iterating it is safe, so
-a listener unsubscribing itself mid-notify won't skip the next one.
+Keep listeners in a `Set`, but notify from a copy of it. A `Set` iterator visits
+entries added mid-loop, so a listener that unsubscribes and re-subscribes itself
+would run forever. Skip any listener that's no longer in the `Set`, so one
+unsubscribed mid-notify isn't called.
 
 </details>
 
