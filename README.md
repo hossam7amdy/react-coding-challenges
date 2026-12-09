@@ -8,10 +8,11 @@ A solution is done when the tests pass and typecheck and lint are clean.
 
 ## Challenges
 
-|  #  | Challenge                             | Difficulty | Topics                |
-| :-: | ------------------------------------- | :--------: | --------------------- |
-|  1  | [useDebounce](use-debounce/README.md) |    Easy    | Hooks, Timers         |
-|  2  | [Proxy State](proxy-state/README.md)  |    Hard    | Proxy, Pub/Sub, Hooks |
+|  #  | Challenge                                  | Difficulty | Topics                    |
+| :-: | ------------------------------------------ | :--------: | ------------------------- |
+|  1  | [useDebounce](use-debounce/README.md)      |    Easy    | Hooks, Timers             |
+|  2  | [Proxy State](proxy-state/README.md)       |    Hard    | Proxy, Pub/Sub, Hooks     |
+|  3  | [Reactive Store](reactive-store/README.md) |   Medium   | Pub/Sub, Hooks, Selectors |
 
 ## Getting started
 
