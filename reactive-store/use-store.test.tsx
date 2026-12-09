@@ -301,7 +301,7 @@ describe("useStore: reactivity", () => {
   });
 });
 
-describe.todo("useStore: equality", () => {
+describe("useStore: equality", () => {
   it("does not re-render when an unselected part changes", () => {
     const store = createStore({ count: 0, name: "a" });
     let renders = 0;
